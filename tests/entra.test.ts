@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import * as oidc from "openid-client";
-import { begin, finish, settings } from "../lib/entra";
+import { begin, finish, hostMatches, settings } from "../lib/entra";
 
 const tenant = "11111111-1111-1111-1111-111111111111";
 const client = "22222222-2222-2222-2222-222222222222";
@@ -55,6 +55,19 @@ test("nega tenant, objeto ou autorização inválidos", async () => {
     assert.equal(await simulate(claims), null);
   }
 });
+test("grupos mapeados definem acesso e área", async () => {
+  const dev = "44444444-4444-4444-4444-444444444444", infra = "55555555-5555-5555-5555-555555555555";
+  const g = settings({ ...env, ENTRA_GROUP_AREAS: JSON.stringify({ [dev]: "dev", [infra]: "infra" }) })!;
+  assert.deepEqual(g.groupAreas, { [dev]: "dev", [infra]: "infra" });
+  assert.equal(settings({ ...env, ENTRA_GROUP_AREAS: "{ruim" }), null);
+  Object.assign(s, { groupAreas: g.groupAreas });
+  try {
+    assert.equal((await simulate({ groups: [infra.toUpperCase()], roles: undefined }))?.area, "infra");
+    for (const claims of [{ groups: [] }, { groups: ["66666666-6666-6666-6666-666666666666"] }, { groups: undefined }]) {
+      assert.equal(await simulate({ roles: undefined, ...claims }), null);
+    }
+  } finally { Object.assign(s, { groupAreas: {} }); }
+});
 test("aceita UPN como contato sem usá-lo como identificador", async () => {
   const profile = await simulate({email: undefined, preferred_username: "UPN@example.invalid"});
   assert.equal(profile?.email, "upn@example.invalid");
@@ -66,4 +79,10 @@ test("rejeita estado, nonce, audiência, emissor e assinatura inválidos", async
   await assert.rejects(simulate({aud:"wrong"}));
   await assert.rejects(simulate({iss:"https://other.example"}));
   await assert.rejects(simulate({}, false, true));
+});
+
+test("origem vem do Host repassado pelo proxy", () => {
+  assert.equal(hostMatches(new Headers({ host: "app.example" }), s), true);
+  assert.equal(hostMatches(new Headers({ host: "pod-1:3000", "x-forwarded-host": "app.example" }), s), true);
+  assert.equal(hostMatches(new Headers({ host: "pod-1:3000" }), s), false);
 });
